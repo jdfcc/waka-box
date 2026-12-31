@@ -1,18 +1,70 @@
 name: Update gist with WakaTime stats
+
 on:
   schedule:
     - cron: "0 0 * * *"
   # Manual triggers with workflow_dispatch
   workflow_dispatch:
   push:
+
+permissions:
+  contents: read
+
 jobs:
   update-gist:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@master
-      - name: Update gist1
-        uses: matchai/waka-box@master
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Update gist from WakaTime
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_API_URL: ${{ github.api_url }}
           GIST_ID: 8322c0301f85a45e7acec045f6375b2f
-          WAKATIME_API_KEY: ${{ secrets.WAKATIME_API_KEY }} 
+          GIST_FILENAME: "📊 Weekly development breakdown"
+          GIST_DESCRIPTION: Weekly development
+          WAKATIME_API_KEY: ${{ secrets.WAKATIME_API_KEY }}
+          WAKATIME_STATS_URL: https://api.wakatime.com/api/v1/users/current/stats/last_7_days
+        run: python3 .github/scripts/update_gist.py
+
+  keepalive:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: keepalive-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: master
+      - name: Keep scheduled workflow active
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          keepalive_file=".github/keepalive"
+          now="$(date -u +%s)"
+          last_keepalive=""
+          previous_epoch=""
+
+          if [[ -f "$keepalive_file" ]]; then
+            last_keepalive="$(<"$keepalive_file")"
+            previous_epoch="$(date -u -d "$last_keepalive" +%s 2>/dev/null || true)"
+          fi
+
+          if [[ "$previous_epoch" =~ ^[0-9]+$ ]] && (( now - previous_epoch < 2592000 )); then
+            echo "Keepalive commit is not due yet."
+            exit 0
+          fi
+
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > "$keepalive_file"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$keepalive_file"
+          git commit -m "chore: refresh scheduled workflow keepalive"
+          git push origin HEAD:master
